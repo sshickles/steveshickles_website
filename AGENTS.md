@@ -1,4 +1,4 @@
-<!-- Generated from sshickles/repo-standard@4e2fdf5e36af9c72739d1099d78663a17d14191c. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
+<!-- Generated from sshickles/repo-standard@2cdf5399d47ad81bf05cff9fef472f113f992bdc. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
 # Agent instructions
 
 These rules are the same in every repository and for every coding agent. They
@@ -34,11 +34,11 @@ After opening a PR, watch it until it merges.
 
 ## Production
 
-Production changes only through merges. A deploy that follows the normal merge
-path needs no confirmation. Never act on production directly: no
-`vercel --prod`, no `convex deploy --prod`, no production function runs, data
-edits or environment variable changes. Work that must touch production ships as
-code, such as an internal function, and the owner runs it.
+Agents may act on production directly whenever the work calls for it. Each
+deploy, function run, data edit or environment variable change needs no confirmation.
+Code changes still reach the default branch through a merged PR. Read the
+records or values you are about to change first, and report each production
+action and its result.
 
 ## Checks
 
@@ -49,9 +49,10 @@ needs it.
 - While working, run `./scripts/check`. It checks instruction integrity, lints
   and type-checks the files you touched, and runs the tests related to them.
 - On commit, the pre-commit hook formats and lints the staged files only.
-- On push, the pre-push hook only rejects pushes to the default branch.
-- On the PR, CI runs the full suite as parallel jobs: lint, type checking, all
-  tests and the build.
+- On push, the pre-push hook rejects pushes to the default branch and runs any
+  repository-owned pre-push checks.
+- On the PR, CI runs all validation commands and tests. The repository's CI and
+  deployment configuration determine job grouping and where the build runs.
 
 `./scripts/setup` installs pinned tools, locked dependencies and the Git hooks,
 and attaches configured development services. It is safe to rerun and never
