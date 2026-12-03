@@ -1,4 +1,5 @@
-# CodeRabbit reviews locally before PR creation. Greptile reviews on GitHub.
+# CodeRabbit runs locally when the owner requests a review.
+# Greptile reviews on GitHub.
 # CLI reviews still use the path filters and instructions below.
 language: "en-US"
 
