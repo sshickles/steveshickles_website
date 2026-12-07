@@ -1,4 +1,4 @@
-<!-- Generated from sshickles/repo-standard@2cdf5399d47ad81bf05cff9fef472f113f992bdc. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
+<!-- Generated from sshickles/repo-standard@fcf440a3b4ce90fea298c1d632e9f8657d000196. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
 # Agent instructions
 
 These rules are the same in every repository and for every coding agent. They
@@ -28,9 +28,9 @@ worktree for the whole task. If tools or dependencies are missing, run
 and review, each calling the script of the same name.
 
 Give concurrent tasks separate worktrees. Merge the default branch into a
-published task branch when needed; never rebase or force-push it. Preserve
-unrelated edits and other tasks' work: do not stash, reset or delete them.
-After opening a PR, watch it until it merges.
+published task branch when needed; never amend, rebase or force-push it.
+Preserve unrelated edits and other tasks' work: do not stash, reset or delete
+them. After opening a PR, watch it until it merges.
 
 ## Production
 
@@ -74,10 +74,11 @@ acceptance criteria to each delegate, and stay responsible for the result.
 
 ## Review
 
-One reviewer reviews each change: Greptile, on the PR, while CI runs. Do not run
-a local review first. `./scripts/review` exists for when the owner asks for one.
-
-The reviewer checks six things:
+Before each push, including the first, run `./scripts/review` and fix the real
+defects it finds, so Greptile reviews a cleaner PR. It runs CodeRabbit with the
+repository's profile, or a model reviewer when CodeRabbit cannot run; if
+neither can, say so in the PR and continue. Greptile then reviews the PR while
+CI runs. Each reviewer checks six things:
 
 - Correctness: commands and state changes produce the intended behavior.
 - Regressions: existing callers, conventions and unrelated settings still work.
@@ -93,13 +94,14 @@ disputed findings with evidence. Never claim a reviewer's approval.
 ## Pull requests and merge
 
 1. Pass `./scripts/check`.
-2. Commit and push through the installed hooks.
+2. Commit, run `./scripts/review`, then push through the installed hooks.
 3. Open a ready PR. Confirm the default branch requires the CI checks and
    Greptile, then enable native squash auto-merge at once:
    `gh pr merge <number> --auto --squash`. If either requirement is missing,
    leave auto-merge off and report it.
 4. Watch the PR. Fix failing required checks and real Greptile findings, and
-   resolve every review thread.
+   resolve every review thread. Fix all of a review round's findings in one
+   push, and never push while Greptile's review check is pending.
 5. GitHub merges when the required CI checks pass and Greptile approves the
    current head with 5/5. Stop only when GitHub reports `MERGED`.
 
@@ -107,7 +109,10 @@ Required CI and the Greptile 5/5 approval are the only merge gates. Never merge
 manually, use an admin bypass, or push to the default branch. If auto-merge
 turns off, fix the cause and enable it again, unless the owner paused the PR;
 then leave it off (`gh pr merge <number> --disable-auto`). Do not claim the
-work is complete while its PR is open.
+work is complete while its PR is open. Never comment `@greptileai` or
+request a higher review tier unless the owner asks. One exception: Greptile
+ignores the standard files, so a repo-standard rollout PR it has not reviewed
+may get exactly one such comment.
 
 ## Generated files and protections
 
