@@ -109,6 +109,47 @@ def check_facts(config):
             raise ValueError("facts.coderabbitProfile must name the CodeRabbit profile for this repository")
 
 
+def check_preview_cleanup(config):
+    settings = config.get('previewCleanup')
+    if 'previewCleanup' not in config:
+        return
+    def fail(message):
+        raise ValueError('previewCleanup ' + message)
+    if (not isinstance(settings, dict) or not {'convex', 'vercel'} <= set(settings)
+            or set(settings) - {'convex', 'vercel', 'schedule'}):
+        fail('requires convex and vercel, with optional schedule')
+    convex, vercel = settings['convex'], settings['vercel']
+    if not isinstance(convex, dict) or set(convex) != {'projects', 'tokenSecret'}:
+        fail('convex requires projects and tokenSecret')
+    projects = convex['projects']
+    if not isinstance(projects, list) or not projects:
+        fail('convex.projects must be a nonempty list')
+    ids = set()
+    for project in projects:
+        if (not isinstance(project, dict) or set(project) != {'id', 'slug'}
+                or type(project['id']) is not int or project['id'] <= 0 or project['id'] in ids
+                or not isinstance(project['slug'], str)
+                or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', project['slug'])):
+            fail('convex.projects requires unique positive integer ids and project slugs')
+        ids.add(project['id'])
+    if (not isinstance(vercel, dict) or 'tokenSecret' not in vercel
+            or set(vercel) - {'projectId', 'teamId', 'tokenSecret'}):
+        fail('vercel requires tokenSecret, with optional projectId and teamId')
+    inherited = config['development'].get('vercel', {})
+    for key, fallback in (('projectId', 'projectId'), ('teamId', 'orgId')):
+        value = vercel.get(key, inherited.get(fallback))
+        if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', value):
+            fail('vercel.' + key + ' must be explicit or inherited from development.vercel')
+    for service in (convex, vercel):
+        secret = service['tokenSecret']
+        if (not isinstance(secret, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', secret)
+                or secret.upper().startswith('GITHUB_')):
+            fail('tokenSecret must be a GitHub Actions secret name, never a token value')
+    schedule = settings.get('schedule', '17 6 * * *')
+    if not isinstance(schedule, str) or not re.fullmatch(r'(?:[0-9]|[1-5][0-9]) (?:[0-9]|1[0-9]|2[0-3]) \* \* \*', schedule):
+        fail('schedule must be a daily UTC cron: minute hour * * *')
+
+
 def check_config(config):
     if not isinstance(config, dict) or config.get("version") != 3:
         raise ValueError("Use configuration version 3; see docs/setup.md in sshickles/repo-standard for migration")
@@ -322,6 +363,7 @@ def check_config(config):
                 or ci["context"] not in [c["context"] for c in checks]):
             raise ValueError("existingCI requires workflow, job and a context listed in ciChecks")
     check_facts(config)
+    check_preview_cleanup(config)
     return config
 
 

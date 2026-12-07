@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 
@@ -18,7 +19,7 @@ CANONICAL = 'sshickles/repo-standard'
 DEPLOYMENT_APPS = {'Vercel': 8329}
 LOCK = '.repo-standard-source.json'
 # Canonical sources. Files under policy/ are rendered, not copied.
-FILES = ['policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md', 'greptile.json', '.coderabbit.yaml',
+FILES = ['policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md', 'greptile.json', '.coderabbit.yaml',
          '.claude/settings.json', '.codex/config.toml', '.codex/rules/repo-standard.rules',
          '.gemini/settings.json', '.gemini/policies/repo-standard.toml',
          '.githooks/pre-commit', '.githooks/pre-push', '.github/workflows/ci.yml',
@@ -31,6 +32,11 @@ EXECUTABLES = ['scripts/lint-shell', 'scripts/setup', 'scripts/check', 'scripts/
 BRANCH_RULES = {'.claude/settings.json': False, '.codex/rules/repo-standard.rules': False,
                 '.gemini/policies/repo-standard.toml': True}
 CI_WORKFLOW = '.github/workflows/ci.yml'
+PREVIEW_WORKFLOW = '.github/workflows/preview-cleanup.yml'
+PREVIEW_SCRIPT = 'scripts/preview-cleanup.py'
+LEGACY_CLEANUP = ('.github/workflows/convex-preview-cleanup.yml', 'scripts/preview-cleanup.mjs',
+                  'scripts/preview-cleanup.test.ts', 'scripts/ci/convex-preview-cleanup.mjs',
+                  'scripts/ci/convex-preview-cleanup.test.ts')
 REVIEW_SCOPE_MARKER = '    # repo-standard: managed-path-filters\n'
 OPERATOR_SECTION = 'policy/operator.md'
 
@@ -62,7 +68,7 @@ def canonical_managed_files(output):
 
 def exact_files(output):
     """Outputs validated byte for byte: the vendored files and, where shipped, the CI workflow."""
-    return canonical_managed_files(output) + ([CI_WORKFLOW] if CI_WORKFLOW in output else [])
+    return canonical_managed_files(output) + [name for name in (CI_WORKFLOW, PREVIEW_WORKFLOW) if name in output]
 
 
 def git(source, *args):
@@ -214,6 +220,14 @@ def render(data, config):
         # Written for GitHub-hosted runners; a repository may name another runner label.
         output[CI_WORKFLOW] = output[CI_WORKFLOW].replace(
             'runs-on: ubuntu-latest', 'runs-on: ' + config.get('ciRunner', 'ubuntu-latest'))
+    cleanup = config.get('previewCleanup')
+    # Older snapshots have no cleanup sources and must render exactly as before.
+    if cleanup and 'policy/preview-cleanup.yml' in files:
+        output[PREVIEW_SCRIPT] = files['policy/preview-cleanup.py']
+        output[PREVIEW_WORKFLOW] = (files['policy/preview-cleanup.yml']
+            .replace('@SCHEDULE@', json.dumps(cleanup.get('schedule', '17 6 * * *')))
+            .replace('@CONVEX_SECRET@', cleanup['convex']['tokenSecret'])
+            .replace('@VERCEL_SECRET@', cleanup['vercel']['tokenSecret']))
     greptile = json.loads(files['greptile.json'])
     greptile['autoApprove']['filters']['includeRepositories'] = [config['repository']]
     if config['repository'].lower() != CANONICAL:
@@ -322,6 +336,59 @@ def unmanaged_instructions(path, config, managed):
             if instruction_path(name) and name not in managed and not exempt(name)]
 
 
+def deploys_convex_through_vercel(path):
+    """Read build commands and directly referenced repository scripts, never execute them."""
+    path = Path(path)
+    def document(name):
+        target = target_path(path, name)
+        return json.loads(target.read_text()) if target.is_file() else {}
+    vercel, package = document('vercel.json'), document('package.json')
+    build = vercel.get('buildCommand', '')
+    package_build = package.get('scripts', {}).get('build', '')
+    def contains(command):
+        return isinstance(command, str) and re.search(r'\bconvex\s+deploy\b', command) is not None
+    if contains(build) or contains(package_build):
+        return True
+    # The explicit package-build detection rule also covers its script files,
+    # even when vercel.json overrides the default package build command.
+    for command in (build, package_build):
+        if not isinstance(command, str):
+            continue
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            raise ValueError('Cannot parse build command for preview cleanup detection') from None
+        if contains(' '.join(tokens)):
+            return True
+        for token in tokens:
+            if not token or token.startswith('/') or '..' in Path(token).parts:
+                continue
+            script = target_path(path, token)
+            if script.is_file():
+                try:
+                    text = script.read_text()
+                except UnicodeDecodeError:
+                    continue  # A binary build argument is not a repository script.
+                if contains(text):
+                    return True
+    return False
+
+
+def cleanup_leftovers(path, config):
+    if not config.get('previewCleanup') and not deploys_convex_through_vercel(path):
+        return []
+    return [name for name in LEGACY_CLEANUP if target_path(Path(path), name).exists()]
+
+
+def validate_preview_cleanup(path, config):
+    detected = deploys_convex_through_vercel(path)
+    declared = 'previewCleanup' in config
+    if detected and not declared:
+        raise ValueError('Convex deploy through Vercel requires previewCleanup; declare projects and token secret names')
+    if declared and not detected:
+        raise ValueError('previewCleanup requires a detected Convex deploy through Vercel build')
+
+
 def validate_facts(path, config):
     """Declared facts must describe files that exist in this checkout."""
     facts = config['facts']
@@ -363,6 +430,7 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
     config = read_config(path / '.repo-standard.json')
     validate_services(path, config)
     validate_existing_ci(path, config)
+    validate_preview_cleanup(path, config)
     if config['repository'] == CANONICAL:
         if (config['integrations']['deploymentCheck'] is not None
                 or {'context': 'Greptile Review', 'integration_id': 867647} not in config['ciChecks']):
@@ -420,6 +488,9 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
             raise ValueError('Unmanaged instruction files; move rules to sshickles/repo-standard, '
                              'declare product plugins in the facts, or delete: ' + ', '.join(stray))
         validate_facts(path, config)
+        leftovers = cleanup_leftovers(path, config)
+        if leftovers:
+            raise ValueError('Replace repository-owned preview cleanup files in the rollout: ' + ', '.join(leftovers))
     from pre_push import repository_checks
     repository_checks(path)
     repository_checks(path, '.githooks/doctor.d')
@@ -451,6 +522,23 @@ def rerender(path):
     config = read_config(path / '.repo-standard.json')
     data = json.loads((path / LOCK).read_text())
     expected = expected_outputs(path, data, config)
+    # These optional outputs can collide with an older repository-owned cleanup.
+    # Check both before writing anything, including unrelated generated files.
+    differing = {}
+    for name in (PREVIEW_WORKFLOW, PREVIEW_SCRIPT):
+        if name in expected:
+            target = target_path(path, name)
+            if target.exists() and target.read_bytes() != expected[name].encode():
+                differing[name] = target.read_bytes()
+    if differing:
+        try:
+            previous = render(data, json.loads(git(path, 'show', 'HEAD:.repo-standard.json')))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            previous = {}  # Without a baseline, ownership cannot be established.
+        conflicts = [name for name, content in differing.items()
+                     if name not in previous or content != previous[name].encode()]
+        if conflicts:
+            raise ValueError('Preview cleanup render conflict; preserve and integrate manually: ' + ', '.join(conflicts))
     written = []
     for name in exact_files(expected):
         target = target_path(path, name)
