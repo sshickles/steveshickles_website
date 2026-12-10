@@ -1,4 +1,4 @@
-<!-- Generated from sshickles/repo-standard@536a442fabae4d75026042b1a70918738adbf1cb. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
+<!-- Generated from sshickles/repo-standard@99a2b5216e9c1f630f98506653e4badd97475aea. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
 # Agent instructions
 
 These rules are the same in every repository and for every coding agent. They

@@ -277,7 +277,7 @@ def prior_threads(api, repository, number):
     query = '''query($owner:String!,$name:String!,$number:Int!,$cursor:String) {
       repository(owner:$owner,name:$name) { pullRequest(number:$number) {
         reviewThreads(first:100,after:$cursor) { pageInfo { hasNextPage endCursor }
-          nodes { id isResolved comments(first:100) { pageInfo { hasNextPage endCursor }
+          nodes { id isResolved path line originalLine comments(first:100) { pageInfo { hasNextPage endCursor }
             nodes { body author { login } pullRequestReview { body author { login } } }
           } }
         }
@@ -308,6 +308,7 @@ def prior_threads(api, repository, number):
             if (review.get('author') or {}).get('login') not in GRAPHQL_BOTS or MARKER not in review.get('body', ''):
                 continue
             threads.append({'id': thread['id'], 'resolved': thread['isResolved'],
+                            'path': thread['path'], 'line': thread['line'], 'original_line': thread['originalLine'],
                             'comments': [{'author': (row.get('author') or {}).get('login', 'deleted'),
                                           'body': row['body']} for row in rows]})
         if not connection['pageInfo']['hasNextPage']:
@@ -409,12 +410,13 @@ def review_payload(review, diff, head, run_marker):
     if diff.get('history_note'):
         body.extend(['', diff['history_note']])
     if diff['limited']:
-        body.extend(['', 'Not reviewed (size cap), wholly or partly:'])
+        body.extend(['', 'This change is too large for AI Review to approve. Split the PR and re-run the job.',
+                     'Not reviewed (size cap), wholly or partly:'])
         body.extend('- ' + json.dumps(path, ensure_ascii=False) for path in diff['limited'])
     if diff['excluded']:
         body.extend(['', 'Excluded lock files, binary files or vendored/build output:'])
         body.extend('- ' + json.dumps(path, ensure_ascii=False) for path in diff['excluded'])
-    payload = {'commit_id': head, 'event': 'COMMENT' if blocks(review) else 'APPROVE',
+    payload = {'commit_id': head, 'event': 'COMMENT' if blocks(review) or diff['limited'] else 'APPROVE',
                'body': '\n'.join(body), 'comments': comments}
     if len(payload['body']) > 60_000:
         raise ReviewError('Review body exceeds GitHub limits; split this PR and re-run the job')
@@ -437,16 +439,20 @@ def submit_review(api, repository, number, payload, run_marker):
                 return None
             page += 1
 
-    if existing() is not None:
-        return
+    submitted = existing()
     try:
-        api.request(route, operation='GitHub submit review', data=payload, recover=existing)
+        if submitted is None:
+            submitted = api.request(route, operation='GitHub submit review', data=payload, recover=existing)
     except APIError as error:
         if payload['event'] != 'APPROVE' or error.status not in (403, 422):
             raise
-        print('Warning: GitHub rejected APPROVE. Enable Actions PR approval; the AI Review check result is unchanged.')
+        message = (f'GitHub rejected APPROVE (HTTP {error.status}); AI Review failed. '
+                   'Check Actions PR approval permissions and review validity, then re-run the job.')
         api.request(route, operation='GitHub submit review comment',
-                    data={**payload, 'event': 'COMMENT'}, recover=existing)
+                    data={**payload, 'event': 'COMMENT', 'body': payload['body'] + '\n\n' + message}, recover=existing)
+        raise ReviewError(message) from None
+    if payload['event'] == 'APPROVE' and (not isinstance(submitted, dict) or submitted.get('state') != 'APPROVED'):
+        raise ReviewError('GitHub review was not approved; AI Review cannot pass without a submitted approval')
 
 
 def resolve_threads(api, threads):
@@ -508,7 +514,10 @@ def run(root, env):
     threads = prior_threads(github, repository, int(number))
     history, diff['history_note'] = bounded_history(threads)
     reviewed_threads = []
-    if not diff['patches'] and not diff['limited']:
+    if diff['limited']:
+        review = {'summary': 'Review incomplete because the diff exceeds the size caps; no model request was made.',
+                  'findings': []}
+    elif not diff['patches']:
         review = {'summary': 'No reviewable changes. Integrity validated; no model request was needed.', 'findings': []}
     else:
         key = env.get('ANTHROPIC_API_KEY')
@@ -519,17 +528,17 @@ def run(root, env):
                                          'title': pr['title'], 'body': pr.get('body') or '',
                                          'prior_threads': history, 'diff': diff['patches']})
         # Omitted evidence cannot justify resolving a previous finding.
-        if not diff['limited']:
-            reviewed_threads = [thread for thread in threads if thread in history]
+        reviewed_threads = [thread for thread in threads if thread in history]
     # A force update or a draft transition during the API call must not approve a stale head.
     check_pull(github.request(route, operation='GitHub PR metadata'), repository, head, base)
     submit_review(github, repository, number, review_payload(review, diff, head, run_marker), run_marker)
-    if not blocks(review):
+    failed = blocks(review) or bool(diff['limited'])
+    if not failed:
         resolve_threads(github, reviewed_threads)
     count = sum(finding['severity'] != 'minor' for finding in review['findings'])
-    write_summary(f'AI Review ({MODEL}) at {head}: {"failed" if count else "passed"}; {count} blocking findings, '
+    write_summary(f'AI Review ({MODEL}) at {head}: {"failed" if failed else "passed"}; {count} blocking findings, '
                   f'{len(diff["limited"])} files wholly or partly omitted by size caps.')
-    return 1 if count else 0
+    return 1 if failed else 0
 
 
 def main():
