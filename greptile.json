@@ -1,16 +1,15 @@
 {
-  "$comment": "Enable GitHub native squash auto-merge after required checks and current-head Greptile 5/5 approval. Verify dashboard confidence and repository-scoped auto-approval separately.",
+  "$comment": "AI Review is the required reviewer. To re-enable Greptile, change the canonical policy/greptile.json, restore autoReview and triggers, and configure repository-scoped auto-approval and the required check in an owner-approved rollout.",
   "strictness": 2,
   "commentTypes": [
     "logic"
   ],
-  "statusCheck": true,
+  "statusCheck": false,
   "shouldUpdateDescription": false,
   "hideFooter": true,
   "includeConfidenceScore": true,
-  "triggerOnUpdates": true,
+  "triggerOnUpdates": false,
   "triggerOnDrafts": false,
-  "ignorePatterns": "**/_generated/**\n.next/**\n**/*.min.js\n**/*.min.mjs\n/.claude/settings.json\n/.coderabbit.yaml\n/.codex/config.toml\n/.codex/rules/repo-standard.rules\n/.gemini/policies/repo-standard.toml\n/.gemini/settings.json\n/.githooks/pre-commit\n/.githooks/pre-push\n/.repo-standard-source.json\n/AGENTS.md\n/CLAUDE.md\n/greptile.json\n/scripts/changed_tests.py\n/scripts/check\n/scripts/commands.py\n/scripts/development.py\n/scripts/install-hooks.mjs\n/scripts/lint-shell\n/scripts/pre_commit.py\n/scripts/pre_push.py\n/scripts/review\n/scripts/service_setup.py\n/scripts/setup\n/scripts/standard.py\n/scripts/t3_actions.py\n/scripts/test",
   "customContext": {
     "files": [
       {
@@ -19,20 +18,10 @@
       }
     ]
   },
-  "autoReview": [
-    "open",
-    "push",
-    "rebase"
-  ],
+  "autoReview": [],
   "labels": [],
   "disabledLabels": [],
   "autoApprove": {
-    "enabled": true,
-    "riskCeiling": "critical",
-    "filters": {
-      "includeRepositories": [
-        "sshickles/steveshickles_website"
-      ]
-    }
+    "enabled": false
   }
 }

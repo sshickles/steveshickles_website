@@ -1,0 +1,48 @@
+name: AI Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [dev]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    name: AI Review
+    runs-on: [self-hosted, linux, ai-review]
+    timeout-minutes: 20
+    steps:
+      - name: Refuse unsupported pull requests
+        env:
+          PR_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [[ "$PR_REPOSITORY" != "$GITHUB_REPOSITORY" || "$PR_DRAFT" == true ]]; then
+            echo "AI Review refuses fork and draft PRs; no checkout or API call was made."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review the pull request
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          reviewer="$RUNNER_TEMP/ai-review.py"
+          export REVIEWER_SHA="$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:scripts/ai-review.py"; then
+            git show "$BASE_SHA:scripts/ai-review.py" > "$reviewer"
+          else
+            export REVIEWER_SHA="$HEAD_SHA"
+            cp scripts/ai-review.py "$reviewer"
+          fi
+          python3 -B "$reviewer"
