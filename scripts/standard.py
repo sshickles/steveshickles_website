@@ -19,7 +19,7 @@ CANONICAL = 'sshickles/repo-standard'
 DEPLOYMENT_APPS = {'Vercel': 8329}
 LOCK = '.repo-standard-source.json'
 # Canonical sources. Files under policy/ are rendered, not copied.
-FILES = ['policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md', 'greptile.json', '.coderabbit.yaml',
+FILES = ['policy/ai-review.py', 'policy/ai-review.yml', 'policy/greptile.json', 'policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md', '.coderabbit.yaml',
          '.claude/settings.json', '.codex/config.toml', '.codex/rules/repo-standard.rules',
          '.gemini/settings.json', '.gemini/policies/repo-standard.toml',
          '.githooks/pre-commit', '.githooks/pre-push', '.github/workflows/ci.yml',
@@ -31,6 +31,8 @@ EXECUTABLES = ['scripts/lint-shell', 'scripts/setup', 'scripts/check', 'scripts/
 # Written for the default branch name main; rendered for the configured branch.
 BRANCH_RULES = {'.claude/settings.json': False, '.codex/rules/repo-standard.rules': False,
                 '.gemini/policies/repo-standard.toml': True}
+AI_REVIEW_WORKFLOW = '.github/workflows/ai-review.yml'
+AI_REVIEW_SCRIPT = 'scripts/ai-review.py'
 CI_WORKFLOW = '.github/workflows/ci.yml'
 PREVIEW_WORKFLOW = '.github/workflows/preview-cleanup.yml'
 PREVIEW_SCRIPT = 'scripts/preview-cleanup.py'
@@ -68,7 +70,7 @@ def canonical_managed_files(output):
 
 def exact_files(output):
     """Outputs validated byte for byte: the vendored files and, where shipped, the CI workflow."""
-    return canonical_managed_files(output) + [name for name in (CI_WORKFLOW, PREVIEW_WORKFLOW) if name in output]
+    return canonical_managed_files(output) + [name for name in (CI_WORKFLOW, PREVIEW_WORKFLOW, AI_REVIEW_WORKFLOW) if name in output]
 
 
 def git(source, *args):
@@ -114,7 +116,7 @@ def json_text(data):
     return json.dumps(data, indent=2) + '\n'
 
 
-def required_checks(config):
+def legacy_required_checks(config):
     """Required status contexts: the repository's CI checks plus Greptile."""
     if not config['integrations']['greptile']:
         raise ValueError('Greptile is required; missing integration blocks rollout')
@@ -134,6 +136,25 @@ def required_checks(config):
     return list(contexts.values())
 
 
+def required_checks(config):
+    """Repository CI and the Actions AI Review gate; retire the old reviewer context."""
+    contexts = {c['context']: c for c in config['ciChecks']}
+    if len(contexts) != len(config['ciChecks']):
+        raise ValueError('Duplicate ciChecks contexts')
+    contexts.pop('Greptile Review', None)
+    deployment = config['integrations'].get('deploymentCheck')
+    if deployment in contexts and deployment not in DEPLOYMENT_APPS:
+        raise ValueError(f'Unknown deployment check: {deployment}')
+    for context, integration in DEPLOYMENT_APPS.items():
+        if context in contexts and contexts[context].get('integration_id') != integration:
+            raise ValueError(f'{context} requires integration {integration}')
+    reviewer = {'context': 'AI Review', 'integration_id': 15368}
+    if 'AI Review' in contexts and contexts['AI Review'] != reviewer:
+        raise ValueError('AI Review requires integration 15368')
+    contexts['AI Review'] = reviewer
+    return list(contexts.values())
+
+
 def default_branch(text, branch, *, expression=False):
     if not re.fullmatch(r'[A-Za-z0-9._/-]+', branch):
         raise ValueError('git.baseBranch has characters the agent deny rules cannot express')
@@ -145,14 +166,14 @@ def code(value):
     return '`' + (value if isinstance(value, str) else ' '.join(value)) + '`'
 
 
-def facts_section(config):
+def facts_section(config, *, ai_review=True):
     """Render repository data. Every line comes from .repo-standard.json."""
     facts, dev = config['facts'], config['development']
     lines = ['## Repository facts', '',
              'Rendered from `.repo-standard.json`. These are facts about this repository, not rules.', '',
              f'- Repository: `{config["repository"]}`. {facts["summary"]}',
              f'- Default branch: `{config["git"]["baseBranch"]}` on remote `{config["git"]["remote"]}`.',
-             '- Required checks: ' + ', '.join(code(c['context']) for c in required_checks(config)) + '.',
+             '- Required checks: ' + ', '.join(code(c['context']) for c in (required_checks(config) if ai_review else legacy_required_checks(config))) + '.',
              '- Validation in `./scripts/check`: ' + ', '.join(code(c) for c in config['validation']) + '.',
              '- Test suite: ' + code(config['testCommand']) + '.']
     if 'vercel' in dev:
@@ -188,7 +209,7 @@ def instructions(data, config, policy):
     """The one self-contained instruction file: shared policy, then repository facts."""
     header = (f'<!-- Generated from {CANONICAL}@{data["revision"]}. Do not edit. '
               'Rules come from the canonical policy; facts come from .repo-standard.json. -->\n')
-    return header + policy.rstrip('\n') + '\n\n' + facts_section(config)
+    return header + policy.rstrip('\n') + '\n\n' + facts_section(config, ai_review='policy/ai-review.py' in data['files'])
 
 
 def manifest(files):
@@ -228,16 +249,24 @@ def render(data, config):
             .replace('@SCHEDULE@', json.dumps(cleanup.get('schedule', '17 6 * * *')))
             .replace('@CONVEX_SECRET@', cleanup['convex']['tokenSecret'])
             .replace('@VERCEL_SECRET@', cleanup['vercel']['tokenSecret']))
-    greptile = json.loads(files['greptile.json'])
-    greptile['autoApprove']['filters']['includeRepositories'] = [config['repository']]
+    ai_review = 'policy/ai-review.py' in files
+    if ai_review:
+        output[AI_REVIEW_SCRIPT] = files['policy/ai-review.py']
+        output[AI_REVIEW_WORKFLOW] = default_branch(files['policy/ai-review.yml'], branch)
+    greptile = json.loads(files['policy/greptile.json'] if ai_review else files['greptile.json'])
+    if not ai_review:
+        greptile['autoApprove']['filters']['includeRepositories'] = [config['repository']]
+    # Include the rendered config in the destination's managed review scope.
+    output['greptile.json'] = json_text(greptile)
     if config['repository'].lower() != CANONICAL:
         # Generated files are reviewed once, in the canonical repository.
         managed = canonical_managed_files(output)
         filters = ''.join('    - ' + json.dumps('!' + name) + '\n' for name in managed)
         output['.coderabbit.yaml'] = output['.coderabbit.yaml'].replace(
             REVIEW_SCOPE_MARKER, REVIEW_SCOPE_MARKER + filters)
-        greptile['ignorePatterns'] = (greptile.get('ignorePatterns', '').rstrip('\n') + '\n'
-                                      + '\n'.join('/' + name for name in managed))
+        if not ai_review:
+            greptile['ignorePatterns'] = (greptile.get('ignorePatterns', '').rstrip('\n') + '\n'
+                                          + '\n'.join('/' + name for name in managed))
     output['greptile.json'] = json_text(greptile)
     return output
 
@@ -431,16 +460,18 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
     validate_services(path, config)
     validate_existing_ci(path, config)
     validate_preview_cleanup(path, config)
+    data = json.loads((path / LOCK).read_text())
     if config['repository'] == CANONICAL:
-        if (config['integrations']['deploymentCheck'] is not None
-                or {'context': 'Greptile Review', 'integration_id': 867647} not in config['ciChecks']):
-            raise ValueError('Canonical configuration drift: no deployment target; ciChecks must include Greptile Review integration 867647')
+        if config['integrations']['deploymentCheck'] is not None:
+            raise ValueError('Canonical configuration drift: no deployment target')
+        if ('policy/ai-review.py' in data['files']
+                and {'context': 'AI Review', 'integration_id': 15368} not in config['ciChecks']):
+            raise ValueError('Canonical configuration drift: ciChecks must include AI Review integration 15368')
     required_checks(config)
     if not config.get('existingCI') and 'checks' not in [check['context'] for check in config['ciChecks']]:
         # The shipped workflow is byte-checked below; its checks job reports this context.
         raise ValueError('ciChecks must list the checks context the shipped workflow reports, '
                          'or existingCI must name the workflow that reports another')
-    data = json.loads((path / LOCK).read_text())
     expected = expected_outputs(path, data, config)
     for name in expected:
         target_path(path, name)

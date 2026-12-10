@@ -333,11 +333,11 @@ def check_config(config):
                     or operation[0] == 'run' and '--push' in operation):
                 raise ValueError('Setup and validation must not provision Convex deployments or push functions')
     integrations = config["integrations"]
-    if not isinstance(integrations.get("greptile"), bool) or not (
+    if ("greptile" in integrations and not isinstance(integrations["greptile"], bool)) or not (
         integrations.get("deploymentCheck") is None or isinstance(integrations.get("deploymentCheck"), str)
         and integrations["deploymentCheck"].strip()
     ) or "deploymentCheck" not in integrations:
-        raise ValueError("Specify integrations.greptile (boolean) and deploymentCheck (name or null)")
+        raise ValueError("Specify integrations.deploymentCheck (name or null); legacy greptile must be boolean")
     if not isinstance(config["review"].get("coderabbit"), bool):
         raise ValueError("review.coderabbit must be a boolean")
     if "allowAutoMerge" in config["review"]:

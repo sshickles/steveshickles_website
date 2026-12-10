@@ -1,4 +1,4 @@
-<!-- Generated from sshickles/repo-standard@a563cf22426e0bcebd7b473e219d76fff91f88e9. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
+<!-- Generated from sshickles/repo-standard@7d8cb8ce69df2b0813d2089c25384aa1f3e3c2b9. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
 # Agent instructions
 
 These rules are the same in every repository and for every coding agent. They
@@ -75,10 +75,11 @@ acceptance criteria to each delegate, and stay responsible for the result.
 ## Review
 
 Before each push, including the first, run `./scripts/review` and fix the real
-defects it finds, so Greptile reviews a cleaner PR. It runs CodeRabbit with the
-repository's profile, or a model reviewer when CodeRabbit cannot run; if
-neither can, say so in the PR and continue. Greptile then reviews the PR while
-CI runs. Each reviewer checks six things:
+defects it finds, so AI Review reviews a cleaner PR. It runs CodeRabbit with
+the repository's profile, or a model reviewer when CodeRabbit cannot run; if
+neither can, say so in the PR and continue. AI Review is the required PR
+reviewer: Claude Sonnet runs on every push, posts one review, and passes when
+there are no critical or major defects. Each reviewer checks six things:
 
 - Correctness: commands and state changes produce the intended behavior.
 - Regressions: existing callers, conventions and unrelated settings still work.
@@ -87,32 +88,31 @@ CI runs. Each reviewer checks six things:
 - Verification: tests cover the changed behavior and real failure cases.
 - Policy: the change follows these instructions and keeps the merge gates.
 
-Fix the real defects the reviewer finds. Answer a style preference or a
-speculative suggestion with a short reply instead of a code change, and
-disputed findings with evidence. Never claim a reviewer's approval.
+Minor body notes need no change unless they are real defects. Reply to disputed
+findings with evidence in their thread. Never claim a reviewer's approval.
+Never edit the reviewer workflow or script to get a pass.
 
 ## Pull requests and merge
 
 1. Pass `./scripts/check`.
 2. Commit, run `./scripts/review`, then push through the installed hooks.
 3. Open a ready PR. Confirm the default branch requires the CI checks and
-   Greptile, then enable native squash auto-merge at once:
+   AI Review, then enable native squash auto-merge at once:
    `gh pr merge <number> --auto --squash`. If either requirement is missing,
    leave auto-merge off and report it.
-4. Watch the PR. Fix failing required checks and real Greptile findings, and
-   resolve every review thread. Fix all of a review round's findings in one
-   push, and never push while Greptile's review check is pending.
-5. GitHub merges when the required CI checks pass and Greptile approves the
-   current head with 5/5. Stop only when GitHub reports `MERGED`.
+4. After each push, wait for AI Review. Fix every blocking finding in one push,
+   resolve each addressed thread, and repeat until it passes on the current
+   head. Never push while AI Review is running for that head. If the API was
+   unavailable, use `gh run rerun <run-id> --failed` instead of pushing.
+5. Fix failing required CI and resolve every review thread. GitHub merges when
+   required CI and AI Review pass and the current head is approved. Stop only
+   when GitHub reports `MERGED`.
 
-Required CI and the Greptile 5/5 approval are the only merge gates. Never merge
-manually, use an admin bypass, or push to the default branch. If auto-merge
-turns off, fix the cause and enable it again, unless the owner paused the PR;
-then leave it off (`gh pr merge <number> --disable-auto`). Do not claim the
-work is complete while its PR is open. Never comment `@greptileai` or
-request a higher review tier unless the owner asks. One exception: Greptile
-ignores the standard files, so a repo-standard rollout PR it has not reviewed
-may get exactly one such comment.
+Required CI and AI Review with current-head approval are the only merge gates.
+Never merge manually, use an admin bypass, or push to the default branch. If
+auto-merge turns off, fix the cause and enable it again, unless the owner
+paused the PR; then leave it off (`gh pr merge <number> --disable-auto`). Do not
+claim the work is complete while its PR is open.
 
 ## Generated files and protections
 
@@ -156,7 +156,7 @@ Rendered from `.repo-standard.json`. These are facts about this repository, not 
 
 - Repository: `sshickles/steveshickles_website`. Steve Shickles's static personal website: index.html, error.html and a CNAME for steveshickles.com. No build, backend or packages.
 - Default branch: `dev` on remote `origin`.
-- Required checks: `checks`, `Greptile Review`.
+- Required checks: `checks`, `AI Review`.
 - Validation in `./scripts/check`: `actionlint`, `bash scripts/lint-shell`.
 - Test suite: `python3 scripts/standard.py validate .`.
 
@@ -168,4 +168,4 @@ Rendered from `.repo-standard.json`. These are facts about this repository, not 
 
 - GitHub Pages: Hosts the site published from master; CNAME sets the custom domain steveshickles.com.
 - GitHub Actions: Runs the required checks job on PRs and the static.yml Pages workflow on master.
-- Greptile: Reviews every PR; its approval is a required check.
+- AI Review: Claude Sonnet API review of every PR on self-hosted runners; its check and approval are required.

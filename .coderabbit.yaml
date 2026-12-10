@@ -28,6 +28,7 @@ reviews:
     - "!AGENTS.md"
     - "!CLAUDE.md"
     - "!greptile.json"
+    - "!scripts/ai-review.py"
     - "!scripts/changed_tests.py"
     - "!scripts/check"
     - "!scripts/commands.py"

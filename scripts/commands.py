@@ -243,7 +243,7 @@ def fallback_command(workspace=None):
 
 def review_unavailable():
     print('Local review unavailable; record this in the PR and proceed to push and open the PR. '
-          'Greptile performs the final review.', file=sys.stderr)
+          'AI Review performs the final review.', file=sys.stderr)
     return 2
 
 

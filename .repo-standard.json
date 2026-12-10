@@ -16,8 +16,7 @@
     ]
   ],
   "integrations": {
-    "deploymentCheck": null,
-    "greptile": true
+    "deploymentCheck": null
   },
   "review": {
     "coderabbit": true
@@ -110,8 +109,8 @@
         "purpose": "Runs the required checks job on PRs and the static.yml Pages workflow on master."
       },
       {
-        "name": "Greptile",
-        "purpose": "Reviews every PR; its approval is a required check."
+        "name": "AI Review",
+        "purpose": "Claude Sonnet API review of every PR on self-hosted runners; its check and approval are required."
       }
     ],
     "plugins": [],
