@@ -18,9 +18,7 @@
   "integrations": {
     "deploymentCheck": null
   },
-  "review": {
-    "coderabbit": true
-  },
+  "review": {},
   "development": {
     "environment": "none",
     "requiredFiles": [],
@@ -114,8 +112,7 @@
       }
     ],
     "plugins": [],
-    "productRules": [],
-    "coderabbitProfile": "ss"
+    "productRules": []
   },
   "ciChecks": [
     {

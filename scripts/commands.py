@@ -135,38 +135,10 @@ def record_review(context, reviewer, status):
               file=sys.stderr)
 
 
-def coderabbit_verdict(result):
-    completed = None
-    findings = False
-    for line in (result.stdout or '').splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        if event.get('type') == 'finding':
-            findings = True
-        if event.get('type') == 'complete':
-            completed = event
-            count = event.get('findings')
-            findings |= type(count) is int and count > 0
-    # --gate info exits 2 for findings. Exit 2 alone can also be a wrapper or
-    # authentication error, so require structured evidence before reporting them.
-    if findings:
-        return 1
-    if (result.returncode == 0 and completed and completed.get('outcome') == 'completed'
-            and type(completed.get('findings')) is int and completed['findings'] == 0
-            and isinstance(completed.get('gate'), dict)
-            and completed['gate'].get('status') == 'passed'):
-        return 0
-    return 2
-
-
 # Reviewer command names equal their model family names.
 FAMILIES = {'codex': ('codex', 'openai', 'gpt'), 'claude': ('claude', 'anthropic'),
             'gemini': ('gemini', 'google')}
-INSTRUCTIONS = ('AGENTS.md', '.coderabbit.yaml')
+INSTRUCTIONS = ('AGENTS.md',)
 GEMINI_SYSTEM_POLICIES = Path('/etc/gemini-cli/policies')
 GEMINI_READ_ONLY = '''[[rule]]
 toolName = ["write_file", "replace", "run_shell_command", "enter_plan_mode", "exit_plan_mode"]
@@ -311,10 +283,8 @@ def review_with_heartbeat(command, reviewer, timeout, *, prompt=None, **isolated
 
 REVIEW_HELP = '''\
 Reviews the complete task diff: committed, staged, unstaged and untracked changes
-against the fetched default branch. CodeRabbit runs first with the profile in
-facts.coderabbitProfile. If it is missing, fails, times out or cannot certify a
-result, a model reviewer from a different model family than the implementer
-runs. Reviewers read only AGENTS.md and .coderabbit.yaml as instructions.
+against the fetched default branch. A model reviewer runs, preferring a different
+model family than the implementer. Reviewers read only AGENTS.md as instructions.
 
 exit codes:
   0  a reviewer certified the change clean
@@ -324,7 +294,6 @@ exit codes:
 environment:
   REPO_STANDARD_IMPLEMENTER              implementing agent or model; set by the shipped
                                          agent settings (claude, codex) or detected (gemini)
-  REPO_STANDARD_CODERABBIT_TIMEOUT       CodeRabbit timeout in seconds (default 600)
   REPO_STANDARD_REVIEW_FALLBACK_TIMEOUT  model reviewer timeout in seconds (default 900)
   REPO_STANDARD_REVIEW_FALLBACK          reviewer command name or full argv, parsed without
                                          a shell; codex, claude and gemini get read-only flags,
@@ -346,32 +315,8 @@ def review():
     try:
         context, diff = review_context(base)
     except (OSError, ValueError):
-        context, diff = {'base': base, 'context_error': 'complete diff unavailable'}, None
-        print('Could not prepare complete fallback input; still trying CodeRabbit.', file=sys.stderr)
-    profile = config['facts'].get('coderabbitProfile')
-    runner = ['cr-as', profile] if config['review']['coderabbit'] and profile and shutil.which('cr-as') else None
-    if runner:
-        print('Starting CodeRabbit review against ' + base + '.', flush=True)
-        timeout = review_timeout('REPO_STANDARD_CODERABBIT_TIMEOUT', 600)
-        try:
-            result = review_with_heartbeat([
-                *runner, 'review', '--deep', '--agent', '--gate', 'info',
-                '--include-untracked', '--base', base, '-c', *INSTRUCTIONS], 'CodeRabbit', timeout)
-        except subprocess.TimeoutExpired:
-            print(f'CodeRabbit timed out after {timeout} seconds; running model fallback.', file=sys.stderr)
-        except OSError:
-            print('CodeRabbit could not start; running model fallback.', file=sys.stderr)
-        else:
-            print(result.stdout or '', end='')
-            status = coderabbit_verdict(result)
-            if status != 2:
-                record_review(context, 'CodeRabbit', 'clean' if status == 0 else 'findings')
-                return status
-            print(f'CodeRabbit unavailable or uncertified (exit {result.returncode}); running model fallback. '
-                  'Do not attempt browser login.', file=sys.stderr)
-    else:
-        print('CodeRabbit unavailable: no cr-as runner or no facts.coderabbitProfile.', file=sys.stderr)
-    if diff is None:
+        context = {'base': base, 'context_error': 'complete diff unavailable'}
+        print('Could not prepare complete review input.', file=sys.stderr)
         record_review(context, 'none', 'unavailable')
         return review_unavailable()
     return model_review(base, context, diff)

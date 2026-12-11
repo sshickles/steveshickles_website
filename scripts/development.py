@@ -30,8 +30,8 @@ RESERVED_NAMES = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "GEMINI.md")
 CONVEX_GUIDELINES = "_generated/ai/guidelines.md"
 
 
-def read_config(path):
-    return check_config(json.loads(Path(path).read_text()))
+def read_config(path, *, allow_retired=False):
+    return check_config(json.loads(Path(path).read_text()), allow_retired=allow_retired)
 
 
 def fact_text(value, name, limit=160):
@@ -58,10 +58,12 @@ def fact_records(facts, key, required, optional=()):
             fact_text(value, f"{name}.{field}")
 
 
-def check_facts(config):
+def check_facts(config, *, allow_retired=False):
     """Facts are data rendered into AGENTS.md. They never carry workflow rules."""
     facts = config["facts"]
-    allowed = {"summary", *FACT_LISTS, "convex", "coderabbitProfile", "shippedInstructionFiles"}
+    allowed = {"summary", *FACT_LISTS, "convex", "shippedInstructionFiles"}
+    if allow_retired:
+        allowed.add("coderabbitProfile")
     if set(facts) - allowed:
         raise ValueError("Unknown facts: " + ", ".join(sorted(set(facts) - allowed)))
     fact_text(facts.get("summary"), "summary")
@@ -71,6 +73,9 @@ def check_facts(config):
     fact_records(facts, "commands", ("command", "purpose"))
     fact_records(facts, "deployments", ("name", "service", "environment", "trigger"), ("url",))
     fact_records(facts, "services", ("name", "purpose"))
+    if not allow_retired and any(service["name"].lower() in ("coderabbit", "greptile")
+                                 for service in facts["services"]):
+        raise ValueError("Remove retired reviewer service facts")
     for key in ("backendFolders", "plugins"):
         facts[key] = [fact_path(value, key) for value in facts[key]]
     for name in facts["plugins"]:
@@ -103,10 +108,12 @@ def check_facts(config):
         convex["guidelines"] = fact_path(convex["guidelines"], "convex.guidelines")
         if not convex["guidelines"].endswith("/" + CONVEX_GUIDELINES):
             raise ValueError("facts.convex.guidelines must be the Convex-maintained <functions>/" + CONVEX_GUIDELINES)
-    profile = facts.get("coderabbitProfile")
-    if config["review"].get("coderabbit") or profile is not None:
-        if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
-            raise ValueError("facts.coderabbitProfile must name the CodeRabbit profile for this repository")
+    # Preserve validation of recorded settings while comparing historical installations.
+    if allow_retired:
+        profile = facts.get("coderabbitProfile")
+        if "coderabbitProfile" in facts:
+            if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
+                raise ValueError("Historical facts.coderabbitProfile must name its recorded review profile")
 
 
 def check_preview_cleanup(config):
@@ -150,7 +157,7 @@ def check_preview_cleanup(config):
         fail('schedule must be a daily UTC cron: minute hour * * *')
 
 
-def check_config(config):
+def check_config(config, *, allow_retired=False):
     if not isinstance(config, dict) or config.get("version") != 3:
         raise ValueError("Use configuration version 3; see docs/setup.md in sshickles/repo-standard for migration")
     if "conventions" in config:
@@ -333,13 +340,19 @@ def check_config(config):
                     or operation[0] == 'run' and '--push' in operation):
                 raise ValueError('Setup and validation must not provision Convex deployments or push functions')
     integrations = config["integrations"]
-    if ("greptile" in integrations and not isinstance(integrations["greptile"], bool)) or not (
-        integrations.get("deploymentCheck") is None or isinstance(integrations.get("deploymentCheck"), str)
-        and integrations["deploymentCheck"].strip()
-    ) or "deploymentCheck" not in integrations:
-        raise ValueError("Specify integrations.deploymentCheck (name or null); legacy greptile must be boolean")
-    if not isinstance(config["review"].get("coderabbit"), bool):
-        raise ValueError("review.coderabbit must be a boolean")
+    if allow_retired:
+        if "greptile" in integrations and not isinstance(integrations["greptile"], bool):
+            raise ValueError("Historical integrations.greptile must be a boolean")
+        if "coderabbit" in config["review"] and not isinstance(config["review"]["coderabbit"], bool):
+            raise ValueError("Historical review.coderabbit must be a boolean")
+    else:
+        if "greptile" in integrations:
+            raise ValueError("Remove retired integrations.greptile")
+        if "coderabbit" in config["review"]:
+            raise ValueError("Remove retired review.coderabbit")
+    if not (integrations.get("deploymentCheck") is None or isinstance(integrations.get("deploymentCheck"), str)
+            and integrations["deploymentCheck"].strip()) or "deploymentCheck" not in integrations:
+        raise ValueError("Specify integrations.deploymentCheck (name or null)")
     if "allowAutoMerge" in config["review"]:
         raise ValueError("Remove obsolete review.allowAutoMerge; native auto-merge is standard")
     checks = config.get("ciChecks")
@@ -348,6 +361,8 @@ def check_config(config):
         for c in checks
     ):
         raise ValueError("ciChecks must name the repository's actual CI checks")
+    if not allow_retired and any(c["context"] == "Greptile Review" for c in checks):
+        raise ValueError("Remove retired Greptile Review from ciChecks")
     declared_tools = dev.get("tools", {})
     if not isinstance(declared_tools, dict) or any(
         not isinstance(k, str) or not k or not isinstance(v, str)
@@ -362,7 +377,7 @@ def check_config(config):
                 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", ci["job"])
                 or ci["context"] not in [c["context"] for c in checks]):
             raise ValueError("existingCI requires workflow, job and a context listed in ciChecks")
-    check_facts(config)
+    check_facts(config, allow_retired=allow_retired)
     check_preview_cleanup(config)
     return config
 

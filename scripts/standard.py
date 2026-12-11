@@ -19,7 +19,7 @@ CANONICAL = 'sshickles/repo-standard'
 DEPLOYMENT_APPS = {'Vercel': 8329}
 LOCK = '.repo-standard-source.json'
 # Canonical sources. Files under policy/ are rendered, not copied.
-FILES = ['policy/ai-review.py', 'policy/ai-review.yml', 'policy/greptile.json', 'policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md', '.coderabbit.yaml',
+FILES = ['policy/ai-review.py', 'policy/ai-review.yml', 'policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md',
          '.claude/settings.json', '.codex/config.toml', '.codex/rules/repo-standard.rules',
          '.gemini/settings.json', '.gemini/policies/repo-standard.toml',
          '.githooks/pre-commit', '.githooks/pre-push', '.github/workflows/ci.yml',
@@ -39,6 +39,10 @@ PREVIEW_SCRIPT = 'scripts/preview-cleanup.py'
 LEGACY_CLEANUP = ('.github/workflows/convex-preview-cleanup.yml', 'scripts/preview-cleanup.mjs',
                   'scripts/preview-cleanup.test.ts', 'scripts/ci/convex-preview-cleanup.mjs',
                   'scripts/ci/convex-preview-cleanup.test.ts')
+# Historical generated files retired through the recorded-manifest removal path.
+RETIRED_REVIEW_FILES = ('.coderabbit.yaml', 'greptile.json')
+# Transitional compatibility: absence is valid; present review files remain integrity checked.
+OPTIONAL_REVIEW_FILES = ('.coderabbit.yaml', 'greptile.json', 'policy/greptile.json')
 REVIEW_SCOPE_MARKER = '    # repo-standard: managed-path-filters\n'
 OPERATOR_SECTION = 'policy/operator.md'
 
@@ -117,7 +121,7 @@ def json_text(data):
 
 
 def legacy_required_checks(config):
-    """Required status contexts: the repository's CI checks plus Greptile."""
+    """Reproduce pre-AI-Review snapshots only, so updates can detect historical drift."""
     if not config['integrations']['greptile']:
         raise ValueError('Greptile is required; missing integration blocks rollout')
     contexts = {c['context']: c for c in config['ciChecks']}
@@ -224,7 +228,7 @@ def manifest(files):
 
 def render(data, config):
     files = verify_snapshot(data)
-    missing = [name for name in manifest(files) if name not in files]
+    missing = [name for name in manifest(files) if name not in files and name not in OPTIONAL_REVIEW_FILES]
     if missing:
         raise ValueError('Canonical snapshot omits managed files: ' + ', '.join(missing))
     branch = config['git']['baseBranch']
@@ -253,21 +257,26 @@ def render(data, config):
     if ai_review:
         output[AI_REVIEW_SCRIPT] = files['policy/ai-review.py']
         output[AI_REVIEW_WORKFLOW] = default_branch(files['policy/ai-review.yml'], branch)
-    greptile = json.loads(files['policy/greptile.json'] if ai_review else files['greptile.json'])
-    if not ai_review:
-        greptile['autoApprove']['filters']['includeRepositories'] = [config['repository']]
-    # Include the rendered config in the destination's managed review scope.
-    output['greptile.json'] = json_text(greptile)
+    # Historical sources still render for comparison; the current manifest omits them.
+    greptile_source = files.get('policy/greptile.json' if ai_review else 'greptile.json')
+    greptile = json.loads(greptile_source) if greptile_source is not None else None
+    if greptile is not None:
+        if not ai_review:
+            greptile['autoApprove']['filters']['includeRepositories'] = [config['repository']]
+        # Include the rendered config in the destination's managed review scope.
+        output['greptile.json'] = json_text(greptile)
     if config['repository'].lower() != CANONICAL:
         # Generated files are reviewed once, in the canonical repository.
         managed = canonical_managed_files(output)
-        filters = ''.join('    - ' + json.dumps('!' + name) + '\n' for name in managed)
-        output['.coderabbit.yaml'] = output['.coderabbit.yaml'].replace(
-            REVIEW_SCOPE_MARKER, REVIEW_SCOPE_MARKER + filters)
-        if not ai_review:
+        if '.coderabbit.yaml' in output:
+            filters = ''.join('    - ' + json.dumps('!' + name) + '\n' for name in managed)
+            output['.coderabbit.yaml'] = output['.coderabbit.yaml'].replace(
+                REVIEW_SCOPE_MARKER, REVIEW_SCOPE_MARKER + filters)
+        if not ai_review and greptile is not None:
             greptile['ignorePatterns'] = (greptile.get('ignorePatterns', '').rstrip('\n') + '\n'
                                           + '\n'.join('/' + name for name in managed))
-    output['greptile.json'] = json_text(greptile)
+    if greptile is not None:
+        output['greptile.json'] = json_text(greptile)
     return output
 
 
@@ -456,11 +465,12 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
     """
     from development import read_config, validate_services
     path = Path(path).resolve()
-    config = read_config(path / '.repo-standard.json')
+    data = json.loads((path / LOCK).read_text())
+    config = read_config(path / '.repo-standard.json',
+                         allow_retired=any(name in manifest(data['files']) for name in OPTIONAL_REVIEW_FILES))
     validate_services(path, config)
     validate_existing_ci(path, config)
     validate_preview_cleanup(path, config)
-    data = json.loads((path / LOCK).read_text())
     if config['repository'] == CANONICAL:
         if config['integrations']['deploymentCheck'] is not None:
             raise ValueError('Canonical configuration drift: no deployment target')
@@ -489,12 +499,20 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
             from t3_actions import merge
             merge(document, canonical)
             raise
+    for name in OPTIONAL_REVIEW_FILES:
+        recorded_files = expected
+        if name.startswith('policy/'):
+            if config['repository'] != CANONICAL:
+                continue
+            recorded_files = data['files']
+        if name not in recorded_files and target_path(path, name).exists():
+            raise ValueError('Configuration drift: unexpected review file: ' + name)
     for name in exact_files(expected):
         if name == LOCK or name in tolerate:
             continue  # Git proofs cover the lock; an update deletes the tolerated files.
         target = path / name
         if not target.exists():
-            if repair:
+            if repair or name in OPTIONAL_REVIEW_FILES:
                 continue
             raise ValueError(f'Canonical-managed file missing: {name}')
         if not target.is_file():
@@ -511,6 +529,9 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
     if config['repository'] == CANONICAL and not repair:
         # 3. Here the sources and the lock travel together: a changed or deleted source needs a new stamp.
         for name, content in data['files'].items():
+            if (name in OPTIONAL_REVIEW_FILES and not (path / name).exists()
+                    and not (path / name).is_symlink()):
+                continue
             if not (path / name).is_file() or (path / name).read_bytes() != content.encode():
                 raise ValueError('Canonical source differs from the recorded revision; commit it, then stamp: ' + name)
     if not repair:
