@@ -104,7 +104,7 @@ def check_facts(config):
         if not convex["guidelines"].endswith("/" + CONVEX_GUIDELINES):
             raise ValueError("facts.convex.guidelines must be the Convex-maintained <functions>/" + CONVEX_GUIDELINES)
     profile = facts.get("coderabbitProfile")
-    if config["review"].get("coderabbit") or profile is not None:
+    if "coderabbitProfile" in facts:
         if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
             raise ValueError("facts.coderabbitProfile must name the CodeRabbit profile for this repository")
 
@@ -338,7 +338,7 @@ def check_config(config):
         and integrations["deploymentCheck"].strip()
     ) or "deploymentCheck" not in integrations:
         raise ValueError("Specify integrations.deploymentCheck (name or null); legacy greptile must be boolean")
-    if not isinstance(config["review"].get("coderabbit"), bool):
+    if "coderabbit" in config["review"] and not isinstance(config["review"]["coderabbit"], bool):
         raise ValueError("review.coderabbit must be a boolean")
     if "allowAutoMerge" in config["review"]:
         raise ValueError("Remove obsolete review.allowAutoMerge; native auto-merge is standard")
