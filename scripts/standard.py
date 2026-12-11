@@ -19,7 +19,7 @@ CANONICAL = 'sshickles/repo-standard'
 DEPLOYMENT_APPS = {'Vercel': 8329}
 LOCK = '.repo-standard-source.json'
 # Canonical sources. Files under policy/ are rendered, not copied.
-FILES = ['policy/ai-review.py', 'policy/ai-review.yml', 'policy/greptile.json', 'policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md', '.coderabbit.yaml',
+FILES = ['policy/ai-review.py', 'policy/ai-review.yml', 'policy/preview-cleanup.py', 'policy/preview-cleanup.yml', 'policy/policy.md', 'policy/t3-actions.json', 'CLAUDE.md',
          '.claude/settings.json', '.codex/config.toml', '.codex/rules/repo-standard.rules',
          '.gemini/settings.json', '.gemini/policies/repo-standard.toml',
          '.githooks/pre-commit', '.githooks/pre-push', '.github/workflows/ci.yml',
@@ -39,6 +39,8 @@ PREVIEW_SCRIPT = 'scripts/preview-cleanup.py'
 LEGACY_CLEANUP = ('.github/workflows/convex-preview-cleanup.yml', 'scripts/preview-cleanup.mjs',
                   'scripts/preview-cleanup.test.ts', 'scripts/ci/convex-preview-cleanup.mjs',
                   'scripts/ci/convex-preview-cleanup.test.ts')
+# Historical generated files retired through the recorded-manifest removal path.
+RETIRED_REVIEW_FILES = ('.coderabbit.yaml', 'greptile.json')
 # Transitional compatibility: absence is valid; present review files remain integrity checked.
 OPTIONAL_REVIEW_FILES = ('.coderabbit.yaml', 'greptile.json', 'policy/greptile.json')
 REVIEW_SCOPE_MARKER = '    # repo-standard: managed-path-filters\n'
@@ -119,7 +121,7 @@ def json_text(data):
 
 
 def legacy_required_checks(config):
-    """Required status contexts: the repository's CI checks plus Greptile."""
+    """Reproduce pre-AI-Review snapshots only, so updates can detect historical drift."""
     if not config['integrations']['greptile']:
         raise ValueError('Greptile is required; missing integration blocks rollout')
     contexts = {c['context']: c for c in config['ciChecks']}
@@ -255,6 +257,7 @@ def render(data, config):
     if ai_review:
         output[AI_REVIEW_SCRIPT] = files['policy/ai-review.py']
         output[AI_REVIEW_WORKFLOW] = default_branch(files['policy/ai-review.yml'], branch)
+    # Historical sources still render for comparison; the current manifest omits them.
     greptile_source = files.get('policy/greptile.json' if ai_review else 'greptile.json')
     greptile = json.loads(greptile_source) if greptile_source is not None else None
     if greptile is not None:
@@ -462,11 +465,12 @@ def validate(path, *, repair=False, hooks=True, tolerate=()):
     """
     from development import read_config, validate_services
     path = Path(path).resolve()
-    config = read_config(path / '.repo-standard.json')
+    data = json.loads((path / LOCK).read_text())
+    config = read_config(path / '.repo-standard.json',
+                         allow_retired=any(name in manifest(data['files']) for name in OPTIONAL_REVIEW_FILES))
     validate_services(path, config)
     validate_existing_ci(path, config)
     validate_preview_cleanup(path, config)
-    data = json.loads((path / LOCK).read_text())
     if config['repository'] == CANONICAL:
         if config['integrations']['deploymentCheck'] is not None:
             raise ValueError('Canonical configuration drift: no deployment target')

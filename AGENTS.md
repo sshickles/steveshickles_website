@@ -1,4 +1,4 @@
-<!-- Generated from sshickles/repo-standard@7bf8064227d07ba7e8cfcdd7d4bd2a6a6c7ba130. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
+<!-- Generated from sshickles/repo-standard@c5a516bf095982b77cd21332e2ce3b5e03940052. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
 # Agent instructions
 
 These rules are the same in every repository and for every coding agent. They
@@ -75,9 +75,9 @@ acceptance criteria to each delegate, and stay responsible for the result.
 ## Review
 
 Before each push, including the first, run `./scripts/review` and fix the real
-defects it finds, so AI Review reviews a cleaner PR. It runs CodeRabbit with
-the repository's profile, or a model reviewer when CodeRabbit cannot run; if
-neither can, say so in the PR and continue. AI Review is the required PR
+defects it finds, so AI Review reviews a cleaner PR. It selects an installed
+model reviewer, preferring a different family from the implementer. If no
+reviewer can run, say so in the PR and continue. AI Review is the required PR
 reviewer: Claude Sonnet runs on every push, posts one review, and passes when
 there are no critical or major defects. Each reviewer checks six things:
 
