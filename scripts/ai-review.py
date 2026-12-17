@@ -15,6 +15,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MODEL = 'claude-sonnet-5-5'
+MAX_TOKENS = 32_000
+STREAM_TIMEOUT = 180
+STREAM_ATTEMPTS = 3
+# Shared by transport retries and the malformed-review retry. A read started
+# before this deadline can take another STREAM_TIMEOUT: at most 13 minutes,
+# leaving seven minutes for setup and GitHub operations in the 20-minute job.
+REVIEW_BUDGET = 600
 MARKER = '<!-- repo-standard-ai-review -->'
 BOT = 'github-actions[bot]'
 GRAPHQL_BOTS = {BOT, 'github-actions'}
@@ -124,6 +131,101 @@ class API:
                     raise APIError(operation, status, cause) from None
                 print(f'{operation}: retrying after {"HTTP " + str(status) if status else cause}')
                 time.sleep(delay)
+
+
+    def stream_messages(self, path, *, operation, data, deadline):
+        request = Request(self.base + path,
+                          headers={**self.headers, 'Accept': 'text/event-stream'},
+                          data=json.dumps(data).encode())
+        for attempt in range(STREAM_ATTEMPTS):
+            if time.monotonic() >= deadline:
+                raise APIError(operation, cause='stream time budget exhausted')
+            try:
+                with self.opener.open(request, timeout=STREAM_TIMEOUT) as response:
+                    return read_messages(response, deadline, operation)
+            except (HTTPError, URLError, OSError, HTTPException) as error:
+                status = error.code if isinstance(error, HTTPError) else None
+                again = retryable(error)
+                delay = retry_delay(attempt, getattr(error, 'headers', None))
+                cause = type(error).__name__
+                if isinstance(error, HTTPError):
+                    error.close()
+                if not again or attempt == STREAM_ATTEMPTS - 1:
+                    raise APIError(operation, status, cause) from None
+                if time.monotonic() + delay >= deadline:
+                    raise APIError(operation, cause='stream time budget exhausted') from None
+                print(f'{operation}: retrying after {"HTTP " + str(status) if status else cause}')
+                time.sleep(delay)
+
+
+def sse_events(response, deadline, operation):
+    """Read chunks, not buffered lines, so trickling bytes cannot hide the deadline."""
+    pending, data = b'', []
+    while True:
+        if time.monotonic() >= deadline:
+            raise APIError(operation, cause='stream time budget exhausted')
+        chunk = response.read1(65_536)
+        if not chunk:
+            raise OSError('incomplete event stream')
+        pending += chunk
+        while b'\n' in pending:
+            line, pending = pending.split(b'\n', 1)
+            line = line.rstrip(b'\r')
+            if not line:
+                if data:
+                    try:
+                        event = json.loads(b'\n'.join(data))
+                        if not isinstance(event, dict):
+                            raise ValueError()
+                    except (ValueError, UnicodeError):
+                        raise APIError(operation, cause='malformed stream event') from None
+                    yield event
+                    data = []
+            elif line.startswith(b'data:'):
+                data.append(line[5:].removeprefix(b' '))
+            # Comments, event names, and unknown SSE fields need no action.
+
+
+def read_messages(response, deadline, operation):
+    blocks, active = {}, set()
+    started, stop_reason = False, None
+    for event in sse_events(response, deadline, operation):
+        try:
+            kind = event.get('type')
+            if kind == 'error':
+                error_type = event['error']['type']
+                if error_type in ('overloaded_error', 'rate_limit_error', 'api_error'):
+                    raise OSError('transient stream error')
+                raise APIError(operation, cause='non-retryable stream error')
+            if kind == 'message_start':
+                if started:
+                    raise ValueError()
+                started = True
+                stop_reason = event['message'].get('stop_reason')
+            elif kind == 'content_block_start':
+                index, block = event['index'], event['content_block']
+                if not started or type(index) is not int or index in blocks:
+                    raise ValueError()
+                blocks[index] = dict(block)
+                active.add(index)
+            elif kind == 'content_block_delta':
+                index, delta = event['index'], event['delta']
+                if index not in active:
+                    raise ValueError()
+                if delta['type'] == 'text_delta':
+                    blocks[index]['text'] += delta['text']
+            elif kind == 'content_block_stop':
+                active.remove(event['index'])
+            elif kind == 'message_delta':
+                stop_reason = event['delta'].get('stop_reason', stop_reason)
+            elif kind == 'message_stop':
+                if not started or active:
+                    raise ValueError()
+                return {'content': [blocks[index] for index in sorted(blocks)],
+                        'stop_reason': stop_reason}
+            # ping and future event types are intentionally ignored.
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise APIError(operation, cause='malformed stream event') from None
 
 
 def git(root, *args):
@@ -377,13 +479,15 @@ def parse_review(response, paths):
 
 def model_review(api, inputs):
     request = {
-        'model': MODEL, 'max_tokens': 12000, 'system': INSTRUCTIONS,
+        'model': MODEL, 'max_tokens': MAX_TOKENS, 'stream': True, 'system': INSTRUCTIONS,
         'output_config': {'format': {'type': 'json_schema', 'schema': SCHEMA}},
         'messages': [{'role': 'user', 'content': json.dumps(inputs, ensure_ascii=True)}],
     }
+    deadline = time.monotonic() + REVIEW_BUDGET
     for attempt in range(2):
         try:
-            response = api.request('/v1/messages', operation='Claude review', data=request)
+            response = api.stream_messages('/v1/messages', operation='Claude review',
+                                           data=request, deadline=deadline)
             return parse_review(response, inputs['diff'])
         except ReviewError as error:
             if isinstance(error, APIError) or attempt:
