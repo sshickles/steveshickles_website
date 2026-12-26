@@ -20,10 +20,10 @@ def definitions(files):
     if raw is None:
         return []
     scripts = scripts_from(json.loads(raw))
-    if len(scripts) != 4 or any(script['command'] not in (wanted, *SUPERSEDED.get(wanted, ()))
+    if len(scripts) not in (3, 4) or any(script['command'] not in (wanted, *SUPERSEDED.get(wanted, ()))
                                 for script, wanted in zip(scripts, COMMANDS)):
-        raise ValueError('Canonical T3 definitions must contain setup, check, test, review once')
-    if len({s['name'] for s in scripts}) != 4:
+        raise ValueError('Canonical T3 definitions must contain setup, check, test once, with optional historical review')
+    if len({s['name'] for s in scripts}) != len(scripts):
         raise ValueError('Duplicate canonical T3 action name')
     for index, script in enumerate(scripts):
         if not script['name'].strip() or script.get('icon') not in ('play', 'test', 'lint', 'configure', 'build', 'debug'):
