@@ -26,14 +26,6 @@
       "runOnWorktreeCreate": false,
       "runOnSettle": false,
       "stopOnSettle": false
-    },
-    {
-      "name": "Review",
-      "command": "./scripts/review",
-      "icon": "debug",
-      "runOnWorktreeCreate": false,
-      "runOnSettle": false,
-      "stopOnSettle": false
     }
   ]
 }

@@ -5,7 +5,9 @@ import json
 
 # Each action calls its script without arguments, so a saved host action never needs editing when a
 # script's behavior changes. ./scripts/check without arguments is the working check.
-COMMANDS = ['./scripts/setup', './scripts/check', './scripts/test', './scripts/review']
+COMMANDS = ['./scripts/setup', './scripts/check', './scripts/test']
+# Authenticate and render older locks exactly, including the retired fourth action.
+HISTORICAL_COMMANDS = [*COMMANDS, './scripts/review']
 # Commands an earlier revision shipped for the same action. A recorded lock may still carry one,
 # and an update replaces an action that still has one instead of reporting a conflict.
 SUPERSEDED = {'./scripts/check': ('./scripts/check --changed',)}
@@ -20,10 +22,11 @@ def definitions(files):
     if raw is None:
         return []
     scripts = scripts_from(json.loads(raw))
-    if len(scripts) not in (3, 4) or any(script['command'] not in (wanted, *SUPERSEDED.get(wanted, ()))
-                                for script, wanted in zip(scripts, COMMANDS)):
-        raise ValueError('Canonical T3 definitions must contain setup, check, test once, with optional historical review')
-    if len({s['name'] for s in scripts}) != len(scripts):
+    commands = HISTORICAL_COMMANDS if len(scripts) == 4 else COMMANDS
+    if len(scripts) != len(commands) or any(script['command'] not in (wanted, *SUPERSEDED.get(wanted, ()))
+                                          for script, wanted in zip(scripts, commands)):
+        raise ValueError('Canonical T3 definitions must contain setup, check, test once (plus review in older locks)')
+    if len({s['name'] for s in scripts}) != len(commands):
         raise ValueError('Duplicate canonical T3 action name')
     for index, script in enumerate(scripts):
         if not script['name'].strip() or script.get('icon') not in ('play', 'test', 'lint', 'configure', 'build', 'debug'):
@@ -62,10 +65,10 @@ def validate(document, canonical):
         raise ValueError('Competing T3 creation action: fold its behavior into ./scripts/setup')
 
 
-def merge(document, canonical):
+def merge(document, canonical, previous=()):
     scripts_from(document)
     try:
-        return _merge(document, canonical)
+        return _merge(document, canonical, previous)
     except ValueError as error:
         proposal = copy.deepcopy(document)
         proposal['scripts'] = copy.deepcopy(canonical) + [
@@ -80,14 +83,22 @@ def merge(document, canonical):
         raise ValueError(str(error) + '\nConflict: incomplete manual integration proposal; conflicting actions are retained. No overwrite.\n' + diff) from error
 
 
-def _merge(document, canonical):
+def _merge(document, canonical, previous):
     result = copy.deepcopy(document)
     retained = []
     scripts = scripts_from(document)
+    retired = [old for old in previous if not any(matches(old, wanted) for wanted in canonical)]
     earlier = {wanted['command'] for wanted in canonical
                if any(s['name'] == wanted['name'] and s['command'] in SUPERSEDED.get(wanted['command'], ())
                       for s in scripts)}
     for script in scripts:
+        removed = [old for old in retired if matches(script, old)]
+        if removed:
+            # Only an exact recorded definition is ours to delete. Even display-only
+            # edits or additional false-valued fields need a repository decision.
+            if any(json.dumps(script, sort_keys=True) != json.dumps(old, sort_keys=True) for old in removed):
+                raise ValueError('Preserve modified retired action manually before removing: ' + script['name'])
+            continue
         found = [s for s in canonical if matches(script, s)]
         if (script['command'] in earlier and script['command'] in RESPELLED
                 and all(script['name'] != wanted['name'] for wanted in found)):

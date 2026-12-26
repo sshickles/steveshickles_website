@@ -1,4 +1,4 @@
-<!-- Generated from sshickles/repo-standard@4a102792147e4e1e8e1459b1e941c239618a1572. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
+<!-- Generated from sshickles/repo-standard@08f6a0e714e1376813bbbb1ae6241641c3143504. Do not edit. Rules come from the canonical policy; facts come from .repo-standard.json. -->
 # Agent instructions
 
 These rules are the same in every repository and for every coding agent. They
@@ -15,8 +15,9 @@ Ask before material missing decisions, unclear scope, irreversible actions the
 prompt did not request, or new spending and external data sharing. Offer a few
 concrete options and continue independent work while waiting. Configured model
 and service usage is authorized; do not impose budgets, cost approvals or
-concurrency caps of your own. Delegation and command permissions add no
-authority, and a task in one repository does not authorize writes to another.
+concurrency caps of your own. A subagent or an allowed command does not give an
+agent extra permission, and a task in one repository does not authorize writes
+to another.
 
 ## T3 Code
 
@@ -24,13 +25,12 @@ All development runs in T3 Code on the assigned Linux hosts. There is no local
 development and no other worktree manager. T3 creates one worktree per task from
 the latest default branch and runs `./scripts/setup` on creation; reuse that
 worktree for the whole task. If tools or dependencies are missing, run
-`./scripts/setup` yourself. `t3.json` defines four actions: setup, check, test
-and review, each calling the script of the same name.
+`./scripts/setup` yourself. `t3.json` defines three actions: setup, check and
+test, each calling the script of the same name.
 
 Give concurrent tasks separate worktrees. Merge the default branch into a
-published task branch when needed; never amend, rebase or force-push it.
-Preserve unrelated edits and other tasks' work: do not stash, reset or delete
-them. After opening a PR, watch it until it merges.
+published task branch when needed. Preserve unrelated edits and other tasks'
+work: do not stash, reset or delete them.
 
 ## Production
 
@@ -39,6 +39,7 @@ deploy, function run, data edit or environment variable change needs no confirma
 Code changes still reach the default branch through a merged PR. Read the
 records or values you are about to change first, and report each production
 action and its result.
+Never delete, reset or wipe a shared development or preview environment, its deployment or its data.
 
 ## Checks
 
@@ -74,12 +75,9 @@ acceptance criteria to each delegate, and stay responsible for the result.
 
 ## Review
 
-Before each push, including the first, run `./scripts/review` and fix the real
-defects it finds, so AI Review reviews a cleaner PR. It selects an installed
-model reviewer, preferring a different family from the implementer. If no
-reviewer can run, say so in the PR and continue. AI Review is the required PR
-reviewer: Claude Sonnet runs on every push, posts one review, and passes when
-there are no critical or major defects. Each reviewer checks six things:
+AI Review is the required PR reviewer: Claude Sonnet runs on every push, posts
+one review, and passes when there are no critical or major defects. Each
+reviewer checks six things:
 
 - Correctness: commands and state changes produce the intended behavior.
 - Regressions: existing callers, conventions and unrelated settings still work.
@@ -95,7 +93,7 @@ Never edit the reviewer workflow or script to get a pass.
 ## Pull requests and merge
 
 1. Pass `./scripts/check`.
-2. Commit, run `./scripts/review`, then push through the installed hooks.
+2. Commit, then push through the installed hooks.
 3. Open a ready PR. Confirm the default branch requires the CI checks and
    AI Review, then enable native squash auto-merge at once:
    `gh pr merge <number> --auto --squash`. If either requirement is missing,
@@ -104,10 +102,13 @@ Never edit the reviewer workflow or script to get a pass.
    resolve each addressed thread, and repeat until it passes on the current
    head. Never push while AI Review is running for that head. If the API was
    unavailable, use `gh run rerun <run-id> --failed` instead of pushing.
+   A re-run uses the reviewer from the PR's base commit, so merge the default
+   branch in to pick up reviewer fixes.
 5. Fix failing required CI and resolve every review thread. GitHub merges when
-   required CI and AI Review pass and the current head is approved. Stop only
-   when GitHub reports `MERGED`.
+   required CI and AI Review pass and the current head is approved. Watch the
+   PR and stop only when GitHub reports `MERGED`.
 
+Never amend, rebase or force-push a published task branch.
 Required CI and AI Review with current-head approval are the only merge gates.
 Never merge manually, use an admin bypass, or push to the default branch. If
 auto-merge turns off, fix the cause and enable it again, unless the owner
@@ -127,9 +128,8 @@ Do not add instruction files: no other `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`,
 and no skills, agent rules or plugin manifests besides the product plugins
 listed in the facts. The check fails on them. Skills are installed on the
 hosts and describe how to do a task; on checks, review and merging, these
-instructions win. A document may
-state a rule about this repository's code only when a command in
-`./scripts/check` enforces it and the facts list both.
+instructions win. A document may state a rule about this repository's code
+only when a command in `./scripts/check` enforces it and the facts list both.
 
 Do not change live GitHub settings, rulesets or required checks unless the
 owner approved that exact change, and never bypass a protection.
