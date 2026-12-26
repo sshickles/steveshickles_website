@@ -23,10 +23,10 @@ FILES = ['policy/ai-review.py', 'policy/ai-review.yml', 'policy/preview-cleanup.
          '.claude/settings.json', '.codex/config.toml', '.codex/rules/repo-standard.rules',
          '.gemini/settings.json', '.gemini/policies/repo-standard.toml',
          '.githooks/pre-commit', '.githooks/pre-push', '.github/workflows/ci.yml',
-         'scripts/lint-shell', 'scripts/setup', 'scripts/check', 'scripts/test', 'scripts/review',
+         'scripts/lint-shell', 'scripts/setup', 'scripts/check', 'scripts/test',
          'scripts/commands.py', 'scripts/development.py', 'scripts/service_setup.py', 'scripts/pre_commit.py',
          'scripts/pre_push.py', 'scripts/changed_tests.py', 'scripts/standard.py', 'scripts/t3_actions.py', 'scripts/install-hooks.mjs']
-EXECUTABLES = ['scripts/lint-shell', 'scripts/setup', 'scripts/check', 'scripts/test', 'scripts/review',
+EXECUTABLES = ['scripts/lint-shell', 'scripts/setup', 'scripts/check', 'scripts/test',
                '.githooks/pre-commit', '.githooks/pre-push']
 # Written for the default branch name main; rendered for the configured branch.
 BRANCH_RULES = {'.claude/settings.json': False, '.codex/rules/repo-standard.rules': False,
